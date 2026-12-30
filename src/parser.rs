@@ -204,6 +204,27 @@ mod tests {
     }
 
     #[test]
+    fn keeps_quotes_in_messages() {
+        for message in [
+            r#""all of it quoted""#,
+            r#"disk "sda1" is full"#,
+            r#""escaped \"inner\" quotes""#,
+            r#""never closed"#,
+        ] {
+            let line = format!("2026-01-02T03:04:05Z INFO {message}");
+            assert_eq!(parse_line(&line).unwrap().message, message);
+        }
+    }
+
+    #[test]
+    fn extra_whitespace_is_trimmed_only_around_fields() {
+        let entry = parse_line(" \t2026-01-02T03:04:05Z\t  WARN \t a  b\tc  \r\n").unwrap();
+        assert_eq!(entry.timestamp, "2026-01-02T03:04:05Z");
+        assert_eq!(entry.level, LogLevel::Warn);
+        assert_eq!(entry.message, "a  b\tc");
+    }
+
+    #[test]
     fn unrecognized_level_is_unknown() {
         for level in ["FATAL", "fatal", "Critical", "AUDIT"] {
             let line = format!("2026-01-02T03:04:05Z {level} boom");

@@ -2,6 +2,7 @@
 name = "rust-log-analyzer"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.87"
 description = "Lightweight CLI for triaging structured log files"
 license = "MIT"
 

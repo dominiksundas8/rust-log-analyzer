@@ -37,10 +37,14 @@ impl Filter {
     }
 }
 
-/// Lowercases each character on its own. `str::to_lowercase` maps a Greek
-/// sigma differently at the end of a word, which would break substring search.
+/// Lowercases each character on its own, using one form of the Greek sigma.
+/// `str::to_lowercase` picks the form by position in the word, which would break
+/// substring search.
 fn lowercase(s: &str) -> String {
-    s.chars().flat_map(char::to_lowercase).collect()
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| if c == 'ς' { 'σ' } else { c })
+        .collect()
 }
 
 #[cfg(test)]
@@ -97,6 +101,13 @@ mod tests {
     }
 
     #[test]
+    fn substring_treats_both_lowercase_sigmas_as_equal() {
+        let word_final = entry(LogLevel::Info, "οδος");
+        assert!(Filter::default().contains("ΟΔΟΣ").matches(&word_final));
+        assert!(Filter::default().contains("οδοσ").matches(&word_final));
+    }
+
+    #[test]
     fn substring_searches_message_only() {
         assert!(
             !Filter::default()
@@ -107,6 +118,30 @@ mod tests {
             !Filter::default()
                 .contains("2026")
                 .matches(&entry(LogLevel::Info, "x"))
+        );
+    }
+
+    #[test]
+    fn substring_can_contain_quotes_and_spaces() {
+        let filter = Filter::default().contains("\"get /health\" took");
+        assert!(filter.matches(&entry(LogLevel::Info, "\"GET /health\" took 3ms")));
+        assert!(!filter.matches(&entry(LogLevel::Info, "GET /health took 3ms")));
+    }
+
+    #[test]
+    fn empty_substring_matches_everything() {
+        assert!(
+            Filter::default()
+                .contains("")
+                .matches(&entry(LogLevel::Info, "x"))
+        );
+    }
+
+    #[test]
+    fn chaining_order_does_not_matter() {
+        assert_eq!(
+            Filter::default().min_level(LogLevel::Warn).contains("db"),
+            Filter::default().contains("db").min_level(LogLevel::Warn)
         );
     }
 

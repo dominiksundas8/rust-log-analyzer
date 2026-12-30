@@ -59,13 +59,24 @@ impl fmt::Display for Summary {
     }
 }
 
+const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
+
 /// Reads to the end, holding one line in memory at a time. Bytes that are not
-/// UTF-8 are replaced rather than treated as an error.
+/// UTF-8 are replaced rather than treated as an error, and a leading byte order
+/// mark is skipped.
 pub fn analyze(mut reader: impl BufRead, filter: &Filter) -> io::Result<Summary> {
     let mut summary = Summary::default();
     let mut line = Vec::new();
     while reader.read_until(b'\n', &mut line)? > 0 {
-        summary.record(&String::from_utf8_lossy(&line), filter);
+        let mut bytes = line.as_slice();
+        if summary.total == 0 {
+            bytes = bytes.strip_prefix(UTF8_BOM).unwrap_or(bytes);
+            if bytes.is_empty() {
+                // The input was only a byte order mark.
+                break;
+            }
+        }
+        summary.record(&String::from_utf8_lossy(bytes), filter);
         line.clear();
     }
     Ok(summary)
@@ -117,6 +128,19 @@ mod tests {
         );
         assert_eq!(summary.count(LogLevel::Warn), 0);
         assert!(!summary.to_string().contains("UNKNOWN"));
+    }
+
+    #[test]
+    fn leading_byte_order_mark_is_ignored() {
+        let log = b"\xef\xbb\xbf2026-01-01T00:00:00Z INFO a\n2026-01-01T00:00:01Z INFO b\n";
+        let summary = analyze(&log[..], &Filter::default()).unwrap();
+        assert_eq!(
+            (summary.total, summary.invalid, summary.matched()),
+            (2, 0, 2)
+        );
+
+        let only_mark = analyze(&b"\xef\xbb\xbf"[..], &Filter::default()).unwrap();
+        assert_eq!(only_mark, Summary::default());
     }
 
     #[test]
