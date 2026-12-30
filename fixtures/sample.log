@@ -1,0 +1,21 @@
+2026-03-01T08:00:00Z INFO service started
+2026-03-01T08:00:01Z DEBUG "loaded config from /etc/app.toml"
+
+2026-03-01T08:00:02.250Z   WARN    Connection pool at 90%
+2026-03-01T08:00:03+01:00 ERROR "Timeout talking to \"billing\""
+this line has no timestamp
+2026-03-01T08:00:04Z info request "GET /health" took 3ms
+2026-13-01T08:00:05Z ERROR timeout with an impossible month
+   	 
+	2026-03-01T08:00:06Z	WARNING	timeout retry scheduled  
+2026-03-01T08:00:07Z FATAL TIMEOUT waiting for disk
+2026-03-01T08:00:08Z connection lost again
+2026-03-01T08:00:09Z TRACE enter handler
+2026-03-01T08:00:10Z ERROR
+2026-03-01 08:00:11 INFO timeout with a space in the timestamp
+2026-03-01T08:00:12Z ERROR disk "sda1" is full
+
+2026-03-01T08:00:13Z INFO timeout  budget   reset
+2026-03-01T08:00:14Z AUDIT timeout policy changed
+2026-03-01T09:00:15+0100 crit "disk failure"
+2026-03-01T08:00:16+0160 ERROR timeout with an impossible offset
