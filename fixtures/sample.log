@@ -16,3 +16,6 @@ this line has no timestamp
 2026-03-01T08:00:12Z ERROR disk "sda1" is full
 
 2026-03-01T08:00:13Z INFO timeout  budget   reset
+2026-03-01T08:00:14Z AUDIT timeout policy changed
+2026-03-01T09:00:15+0100 crit "disk failure"
+2026-03-01T08:00:16+0160 ERROR timeout with an impossible offset

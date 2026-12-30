@@ -22,7 +22,7 @@ With no `FILE`, or `-`, it reads stdin.
 
 | Option | Meaning |
 | --- | --- |
-| `-l`, `--min-level <LEVEL>` | Count only entries at or above `trace`, `debug`, `info`, `warn` or `error` |
+| `-l`, `--min-level <LEVEL>` | Count only entries at or above `trace`, `debug`, `info`, `warn`, `error` or `fatal` |
 | `-c`, `--contains <TEXT>` | Count only entries whose message contains the text, ignoring case |
 | `-h`, `--help` | Print help |
 | `-V`, `--version` | Print version |
@@ -31,10 +31,11 @@ Summarize a file:
 
 ```console
 $ rust-log-analyzer fixtures/sample.log
-Total lines:   18
+Total lines:   21
 Blank lines:   3
-Invalid lines: 5
-Matched:       10
+Invalid lines: 6
+Matched:       12
+  FATAL    2
   ERROR    2
   WARN     2
   INFO     3
@@ -47,15 +48,17 @@ Combine filters; an entry must pass both:
 
 ```console
 $ rust-log-analyzer --min-level warn --contains timeout fixtures/sample.log
-Total lines:   18
+Total lines:   21
 Blank lines:   3
-Invalid lines: 5
-Matched:       2
+Invalid lines: 6
+Matched:       3
+  FATAL    1
   ERROR    1
   WARN     1
   INFO     0
   DEBUG    0
   TRACE    0
+Excluded:      1 (unknown level, below the minimum)
 ```
 
 Read from a pipe:
@@ -64,7 +67,7 @@ Read from a pipe:
 grep -v TRACE fixtures/sample.log | rust-log-analyzer -l error
 ```
 
-Filters change only the matched and per-level counts. Total, blank and invalid
+Filters change only the matched, per-level and excluded counts. Total, blank and invalid
 always describe the whole input.
 
 ## Log format
@@ -74,10 +77,13 @@ always describe the whole input.
 2026-12-30T14:03:00.123+01:00 WARN connection pool exhausted
 ```
 
-- **Timestamp:** `YYYY-MM-DDTHH:MM:SS`, optional fraction, optional `Z` or `±HH:MM`.
-- **Level:** `TRACE`, `DEBUG`, `INFO`, `WARN` (or `WARNING`) or `ERROR`, in any case.
-- **Unknown levels:** `FATAL`, `CRITICAL` and `NOTICE` in any case, and any other
-  all-capitals word, count as `UNKNOWN`. A minimum level always excludes them.
+- **Timestamp:** `YYYY-MM-DDTHH:MM:SS`, optional fraction, optional `Z`,
+  `±HH:MM` or `±HHMM`.
+- **Level:** `TRACE`, `DEBUG`, `INFO`, `WARN` (or `WARNING`), `ERROR` or `FATAL` (or
+  `CRITICAL`, `CRIT`), in any case.
+- **Unknown levels:** `NOTICE` in any case, and any other all-capitals word, count
+  as `UNKNOWN`. A minimum level always excludes them; `Excluded` then shows how
+  many it left out, not counting those the text filter would have dropped anyway.
 - **Whitespace:** extra spaces or tabs around fields are ignored.
 - **Invalid:** any other line that is not blank.
 
@@ -95,8 +101,7 @@ Error messages go to stderr.
 
 - It prints counts only, not the matching lines.
 - Each line stands alone, so every line of a stack trace counts as invalid.
-- Timestamps with a space instead of `T`, no seconds, or an offset like `+0100` are
-  invalid.
+- Timestamps with a space instead of `T`, or without seconds, are invalid.
 - Levels wrapped in brackets or color codes are not recognized.
 - If the level is missing and the message starts with an acronym, as in
   `HTTP request failed`, the line counts as `UNKNOWN` instead of invalid.

@@ -2,17 +2,19 @@
 //! `fixtures/sample.log`, by line number:
 //!
 //! - blank (3): 3, 9, 17
-//! - invalid (5): 6 no timestamp, 8 month 13, 12 no level, 14 no message,
-//!   15 space instead of `T`
+//! - invalid (6): 6 no timestamp, 8 month 13, 12 no level, 14 no message,
+//!   15 space instead of `T`, 21 offset with 60 minutes
+//! - FATAL (2): 11, 20
 //! - ERROR (2): 5, 16
 //! - WARN (2): 4, 10
 //! - INFO (3): 1, 7, 18
 //! - DEBUG (1): 2
 //! - TRACE (1): 13
-//! - UNKNOWN (1): 11
+//! - UNKNOWN (1): 19
 //!
-//! That is 3 + 5 + 10 = 18 lines. Valid lines with "timeout" in the message, in
-//! any case: 5 ERROR, 10 WARN, 11 UNKNOWN, 18 INFO.
+//! That is 3 + 6 + 12 = 21 lines. Valid lines with "timeout" in the message, in
+//! any case: 5 ERROR, 10 WARN, 11 FATAL, 18 INFO, 19 UNKNOWN. With "disk":
+//! 11 FATAL, 16 ERROR, 20 FATAL.
 
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
@@ -20,10 +22,11 @@ use std::process::{Command, Output, Stdio};
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/sample.log");
 
 const UNFILTERED: &str = "\
-Total lines:   18
+Total lines:   21
 Blank lines:   3
-Invalid lines: 5
-Matched:       10
+Invalid lines: 6
+Matched:       12
+  FATAL    2
   ERROR    2
   WARN     2
   INFO     3
@@ -81,6 +84,7 @@ Total lines:   0
 Blank lines:   0
 Invalid lines: 0
 Matched:       0
+  FATAL    0
   ERROR    0
   WARN     0
   INFO     0
@@ -95,13 +99,75 @@ fn min_level_filter() {
     assert_success(
         &run(&["--min-level", "info", FIXTURE], b""),
         "\
-Total lines:   18
+Total lines:   21
 Blank lines:   3
-Invalid lines: 5
-Matched:       7
+Invalid lines: 6
+Matched:       9
+  FATAL    2
   ERROR    2
   WARN     2
   INFO     3
+  DEBUG    0
+  TRACE    0
+Excluded:      1 (unknown level, below the minimum)
+",
+    );
+}
+
+#[test]
+fn min_level_error_includes_fatal() {
+    assert_success(
+        &run(&["-l", "error", FIXTURE], b""),
+        "\
+Total lines:   21
+Blank lines:   3
+Invalid lines: 6
+Matched:       4
+  FATAL    2
+  ERROR    2
+  WARN     0
+  INFO     0
+  DEBUG    0
+  TRACE    0
+Excluded:      1 (unknown level, below the minimum)
+",
+    );
+}
+
+#[test]
+fn min_level_fatal() {
+    assert_success(
+        &run(&["-l", "fatal", FIXTURE], b""),
+        "\
+Total lines:   21
+Blank lines:   3
+Invalid lines: 6
+Matched:       2
+  FATAL    2
+  ERROR    0
+  WARN     0
+  INFO     0
+  DEBUG    0
+  TRACE    0
+Excluded:      1 (unknown level, below the minimum)
+",
+    );
+}
+
+/// Line 19 lacks "disk", so it is not the minimum level that leaves it out.
+#[test]
+fn excluded_counts_only_entries_with_the_substring() {
+    assert_success(
+        &run(&["-l", "error", "-c", "disk", FIXTURE], b""),
+        "\
+Total lines:   21
+Blank lines:   3
+Invalid lines: 6
+Matched:       3
+  FATAL    2
+  ERROR    1
+  WARN     0
+  INFO     0
   DEBUG    0
   TRACE    0
 ",
@@ -113,10 +179,11 @@ fn substring_filter_keeps_unknown_levels() {
     assert_success(
         &run(&["--contains", "timeout", FIXTURE], b""),
         "\
-Total lines:   18
+Total lines:   21
 Blank lines:   3
-Invalid lines: 5
-Matched:       4
+Invalid lines: 6
+Matched:       5
+  FATAL    1
   ERROR    1
   WARN     1
   INFO     1
@@ -130,15 +197,17 @@ Matched:       4
 #[test]
 fn combined_filters() {
     let expected = "\
-Total lines:   18
+Total lines:   21
 Blank lines:   3
-Invalid lines: 5
-Matched:       2
+Invalid lines: 6
+Matched:       3
+  FATAL    1
   ERROR    1
   WARN     1
   INFO     0
   DEBUG    0
   TRACE    0
+Excluded:      1 (unknown level, below the minimum)
 ";
     assert_success(
         &run(&["-l", "warn", "-c", "TimeOut", FIXTURE], b""),

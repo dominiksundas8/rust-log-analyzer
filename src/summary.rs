@@ -12,6 +12,8 @@ pub struct Summary {
     pub blank: u64,
     /// Other lines that could not be parsed, whatever the filter.
     pub invalid: u64,
+    /// Entries with an unknown level that only the minimum level kept out.
+    pub excluded_unknown: u64,
     /// Matching entries, indexed by `Level as usize`.
     by_level: [u64; LogLevel::ALL.len()],
 }
@@ -35,6 +37,10 @@ impl Summary {
         }
         match parse_line(line) {
             Ok(entry) if filter.matches(&entry) => self.by_level[entry.level as usize] += 1,
+            // Not a match although the text is, so the minimum level excluded it.
+            Ok(entry) if entry.level == LogLevel::Unknown && filter.matches_text(&entry) => {
+                self.excluded_unknown += 1;
+            }
             Ok(_) => {}
             Err(_) => self.invalid += 1,
         }
@@ -54,6 +60,13 @@ impl fmt::Display for Summary {
                 continue;
             }
             writeln!(f, "  {level:<7}  {count}")?;
+        }
+        if self.excluded_unknown > 0 {
+            writeln!(
+                f,
+                "Excluded:      {} (unknown level, below the minimum)",
+                self.excluded_unknown
+            )?;
         }
         Ok(())
     }
@@ -90,7 +103,7 @@ mod tests {
         2026-01-01T00:00:01Z WARN db slow\n\
         \n\
         garbage\n\
-        2026-01-01T00:00:02Z FATAL db gone\n\
+        2026-01-01T00:00:02Z AUDIT db gone\n\
         2026-01-01T00:00:02Z ERROR db \xff down";
 
     #[test]
@@ -128,6 +141,17 @@ mod tests {
         );
         assert_eq!(summary.count(LogLevel::Warn), 0);
         assert!(!summary.to_string().contains("UNKNOWN"));
+    }
+
+    #[test]
+    fn counts_unknown_entries_excluded_by_min_level() {
+        let excluded = |filter| analyze(LOG, &filter).unwrap().excluded_unknown;
+        let min_level = Filter::default().min_level(LogLevel::Trace);
+        assert_eq!(excluded(min_level.clone()), 1);
+        assert_eq!(excluded(min_level.clone().contains("gone")), 1);
+        assert_eq!(excluded(min_level.contains("slow")), 0);
+        assert_eq!(excluded(Filter::default().contains("slow")), 0);
+        assert_eq!(excluded(Filter::default()), 0);
     }
 
     #[test]

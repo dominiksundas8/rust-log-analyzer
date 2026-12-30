@@ -29,11 +29,14 @@ impl Filter {
     }
 
     pub fn matches(&self, entry: &LogEntry<'_>) -> bool {
-        self.min_level.is_none_or(|min| entry.level >= min)
-            && self
-                .contains
-                .as_deref()
-                .is_none_or(|needle| lowercase(entry.message).contains(needle))
+        self.min_level.is_none_or(|min| entry.level >= min) && self.matches_text(entry)
+    }
+
+    /// Checks the substring alone, whatever the minimum level.
+    pub(crate) fn matches_text(&self, entry: &LogEntry<'_>) -> bool {
+        self.contains
+            .as_deref()
+            .is_none_or(|needle| lowercase(entry.message).contains(needle))
     }
 }
 

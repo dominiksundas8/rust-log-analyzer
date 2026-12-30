@@ -15,15 +15,15 @@ Arguments:
 
 Options:
   -l, --min-level <LEVEL>  Count only entries at or above this level
-                           (trace, debug, info, warn, error)
+                           (trace, debug, info, warn, error, fatal)
   -c, --contains <TEXT>    Count only entries whose message contains TEXT,
                            ignoring case
   -h, --help               Print help
   -V, --version            Print version
 
 Filters affect the level counts, not the total, blank or invalid line
-counts. Entries with an unrecognized level are counted as UNKNOWN, unless a
-minimum level is set.
+counts. CRITICAL and CRIT count as FATAL. Entries with any other unrecognized
+level are counted as UNKNOWN or, if a minimum level is set, as excluded.
 ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,7 +63,7 @@ impl fmt::Display for CliError {
             CliError::UnexpectedValue(option) => write!(f, "{option} does not take a value"),
             CliError::InvalidLevel(level) => write!(
                 f,
-                "invalid level '{level}' (expected trace, debug, info, warn or error)"
+                "invalid level '{level}' (expected trace, debug, info, warn, error or fatal)"
             ),
             CliError::InvalidUnicode(option) => {
                 write!(f, "the value of {option} is not valid UTF-8")
@@ -168,6 +168,17 @@ mod tests {
         assert_eq!(
             parse(&["app.log", "--min-level=WARN", "--contains=a=b"]),
             expected
+        );
+    }
+
+    #[test]
+    fn min_level_accepts_fatal() {
+        assert_eq!(
+            parse(&["-l", "fatal"]),
+            Ok(run(
+                Input::Stdin,
+                Filter::default().min_level(LogLevel::Fatal)
+            ))
         );
     }
 

@@ -10,16 +10,18 @@ pub enum LogLevel {
     Info,
     Warn,
     Error,
+    Fatal,
 }
 
 impl LogLevel {
-    pub const ALL: [LogLevel; 6] = [
+    pub const ALL: [LogLevel; 7] = [
         LogLevel::Unknown,
         LogLevel::Trace,
         LogLevel::Debug,
         LogLevel::Info,
         LogLevel::Warn,
         LogLevel::Error,
+        LogLevel::Fatal,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -30,14 +32,19 @@ impl LogLevel {
             LogLevel::Info => "INFO",
             LogLevel::Warn => "WARN",
             LogLevel::Error => "ERROR",
+            LogLevel::Fatal => "FATAL",
         }
     }
 
-    /// Looks up a real level in any letter case, with `WARNING` as an alias of
-    /// `WARN`. Returns `None` for anything else, including `UNKNOWN`.
+    /// Looks up a real level in any letter case. `WARNING` is an alias of `WARN`,
+    /// `CRITICAL` and `CRIT` of `FATAL`. Returns `None` for anything else,
+    /// including `UNKNOWN`.
     pub fn from_name(name: &str) -> Option<Self> {
         if name.eq_ignore_ascii_case("WARNING") {
             return Some(LogLevel::Warn);
+        }
+        if name.eq_ignore_ascii_case("CRITICAL") || name.eq_ignore_ascii_case("CRIT") {
+            return Some(LogLevel::Fatal);
         }
         LogLevel::ALL
             .into_iter()
@@ -103,11 +110,10 @@ pub fn parse_line(line: &str) -> Result<LogEntry<'_>, ParseError> {
     })
 }
 
-/// Tells an unsupported level from the first word of a message: either a common
-/// level name in any case, or a word entirely in capitals.
+/// Tells an unsupported level from the first word of a message: either `NOTICE`
+/// in any case, or a word entirely in capitals.
 fn looks_like_level(word: &str) -> bool {
-    const COMMON: [&str; 3] = ["FATAL", "CRITICAL", "NOTICE"];
-    COMMON.iter().any(|name| word.eq_ignore_ascii_case(name))
+    word.eq_ignore_ascii_case("NOTICE")
         || word.len() >= 2 && word.bytes().all(|b| b.is_ascii_uppercase())
 }
 
@@ -119,7 +125,7 @@ fn split_field(s: &str) -> Result<(&str, &str), ParseError> {
     Ok(s.split_once(char::is_whitespace).unwrap_or((s, "")))
 }
 
-/// `YYYY-MM-DDTHH:MM:SS`, optional fraction, optional `Z` or `±HH:MM`.
+/// `YYYY-MM-DDTHH:MM:SS`, optional fraction, optional `Z`, `±HH:MM` or `±HHMM`.
 fn is_valid_timestamp(s: &str) -> bool {
     let Some((base, suffix)) = s.as_bytes().split_at_checked(19) else {
         return false;
@@ -159,7 +165,7 @@ fn is_valid_suffix(mut b: &[u8]) -> bool {
     }
     match b {
         [] | [b'Z'] => true,
-        [b'+' | b'-', h1, h2, b':', m1, m2] => {
+        [b'+' | b'-', h1, h2, b':', m1, m2] | [b'+' | b'-', h1, h2, m1, m2] => {
             number(&[*h1, *h2]).is_some_and(|h| h <= 23)
                 && number(&[*m1, *m2]).is_some_and(|m| m <= 59)
         }
@@ -226,7 +232,7 @@ mod tests {
 
     #[test]
     fn unrecognized_level_is_unknown() {
-        for level in ["FATAL", "fatal", "Critical", "AUDIT"] {
+        for level in ["AUDIT", "NOTICE", "notice"] {
             let line = format!("2026-01-02T03:04:05Z {level} boom");
             let entry = parse_line(&line).unwrap();
             assert_eq!(entry.level, LogLevel::Unknown, "{level}");
@@ -258,6 +264,10 @@ mod tests {
     fn levels_parse_and_order() {
         assert_eq!(LogLevel::from_name("warning"), Some(LogLevel::Warn));
         assert_eq!(LogLevel::from_name("Info"), Some(LogLevel::Info));
+        for name in ["FATAL", "fatal", "Critical", "CRIT", "crit"] {
+            assert_eq!(LogLevel::from_name(name), Some(LogLevel::Fatal), "{name}");
+        }
+        assert!(LogLevel::Fatal > LogLevel::Error);
         assert_eq!(LogLevel::from_name("unknown"), None);
         assert_eq!(LogLevel::from_name(""), None);
         assert!(LogLevel::ALL.is_sorted());
@@ -272,6 +282,8 @@ mod tests {
             "2026-12-30T14:03:00,123",
             "2026-12-30T14:03:00+01:00",
             "2026-12-30T14:03:00.5-05:30",
+            "2026-12-30T14:03:00+0100",
+            "2026-12-30T14:03:00,123-2359",
             "2024-02-29T00:00:00Z",
             "2000-02-29T00:00:00Z",
             "2016-12-31T23:59:60Z",
@@ -294,8 +306,14 @@ mod tests {
             "2026-01-01T00:60:00Z",
             "2026-01-01T00:00:61Z",
             "2026-01-01T00:00:00.Z",
-            "2026-01-01T00:00:00+0100",
             "2026-01-01T00:00:00+24:00",
+            "2026-01-01T00:00:00+01:60",
+            "2026-01-01T00:00:00+2400",
+            "2026-01-01T00:00:00+0160",
+            "2026-01-01T00:00:00+01",
+            "2026-01-01T00:00:00+010",
+            "2026-01-01T00:00:00+01000",
+            "2026-01-01T00:00:00+01-00",
             "2026-01-01T00:00:00Zjunk",
             "2026-01-01T00:00:0é",
             "+026-01-01T00:00:00Z",
