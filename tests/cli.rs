@@ -8,6 +8,8 @@ const LOG: &str = "\
 not a log line
 2026-01-01T00:00:02Z ERROR timeout on cache
 2026-01-01T00:00:03Z ERROR disk full
+
+2026-01-01T00:00:04Z FATAL timeout on boot
 ";
 
 fn run(args: &[&str], stdin: &str) -> Output {
@@ -34,14 +36,16 @@ fn summarizes_stdin() {
     assert_eq!(
         stdout(&output),
         "\
-Total lines:   5
+Total lines:   7
+Blank lines:   1
 Invalid lines: 1
-Matched:       4
-  ERROR  2
-  WARN   1
-  INFO   1
-  DEBUG  0
-  TRACE  0
+Matched:       5
+  ERROR    2
+  WARN     1
+  INFO     1
+  DEBUG    0
+  TRACE    0
+  UNKNOWN  1
 "
     );
 }
@@ -55,14 +59,15 @@ fn filters_a_file() {
     assert_eq!(
         stdout(&output),
         "\
-Total lines:   5
+Total lines:   7
+Blank lines:   1
 Invalid lines: 1
 Matched:       2
-  ERROR  1
-  WARN   1
-  INFO   0
-  DEBUG  0
-  TRACE  0
+  ERROR    1
+  WARN     1
+  INFO     0
+  DEBUG    0
+  TRACE    0
 "
     );
 }

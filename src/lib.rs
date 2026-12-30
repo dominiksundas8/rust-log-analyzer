@@ -7,5 +7,5 @@ pub mod summary;
 
 pub use cli::{CliError, Command, Config, Input};
 pub use filter::Filter;
-pub use parser::{Level, LogEntry, ParseError};
+pub use parser::{LogEntry, LogLevel, ParseError, parse_line};
 pub use summary::{Summary, analyze};

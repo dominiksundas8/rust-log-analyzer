@@ -3,7 +3,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::filter::Filter;
-use crate::parser::Level;
+use crate::parser::LogLevel;
 
 pub const HELP: &str = "\
 Summarize log lines of the form `<ISO-8601 timestamp> <LEVEL> <message>`.
@@ -21,7 +21,9 @@ Options:
   -h, --help               Print help
   -V, --version            Print version
 
-Filters affect the level counts, not the total or invalid line counts.
+Filters affect the level counts, not the total, blank or invalid line
+counts. Entries with an unrecognized level are counted as UNKNOWN, unless a
+minimum level is set.
 ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,8 +80,7 @@ impl std::error::Error for CliError {}
 pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Command, CliError> {
     let mut args = args.into_iter();
     let mut file: Option<OsString> = None;
-    let mut min_level = None;
-    let mut contains = None;
+    let mut filter = Filter::default();
     let mut options_ended = false;
 
     while let Some(arg) = args.next() {
@@ -103,11 +104,11 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Command, C
         match name {
             "-l" | "--min-level" => {
                 let value = option_value("--min-level", inline, &mut args)?;
-                let level: Level = value.parse().map_err(|_| CliError::InvalidLevel(value))?;
-                min_level = Some(level);
+                let level = LogLevel::from_name(&value).ok_or(CliError::InvalidLevel(value))?;
+                filter = filter.min_level(level);
             }
             "-c" | "--contains" => {
-                contains = Some(option_value("--contains", inline, &mut args)?);
+                filter = filter.contains(&option_value("--contains", inline, &mut args)?);
             }
             "--help" if inline.is_some() => return Err(CliError::UnexpectedValue("--help")),
             "--version" if inline.is_some() => return Err(CliError::UnexpectedValue("--version")),
@@ -122,10 +123,7 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Command, C
         Some(path) if path != "-" => Input::File(path.into()),
         _ => Input::Stdin,
     };
-    Ok(Command::Run(Config {
-        input,
-        filter: Filter::new(min_level, contains.as_deref()),
-    }))
+    Ok(Command::Run(Config { input, filter }))
 }
 
 fn option_value(
@@ -150,25 +148,21 @@ mod tests {
         parse_args(args.iter().map(OsString::from))
     }
 
-    fn run(input: Input, min_level: Option<Level>, contains: Option<&str>) -> Command {
-        Command::Run(Config {
-            input,
-            filter: Filter::new(min_level, contains),
-        })
+    fn run(input: Input, filter: Filter) -> Command {
+        Command::Run(Config { input, filter })
     }
 
     #[test]
     fn defaults_to_stdin() {
-        assert_eq!(parse(&[]), Ok(run(Input::Stdin, None, None)));
-        assert_eq!(parse(&["-"]), Ok(run(Input::Stdin, None, None)));
+        assert_eq!(parse(&[]), Ok(run(Input::Stdin, Filter::default())));
+        assert_eq!(parse(&["-"]), Ok(run(Input::Stdin, Filter::default())));
     }
 
     #[test]
     fn options_in_every_form() {
         let expected = Ok(run(
             Input::File("app.log".into()),
-            Some(Level::Warn),
-            Some("a=b"),
+            Filter::default().min_level(LogLevel::Warn).contains("a=b"),
         ));
         assert_eq!(parse(&["-l", "warn", "-c", "a=b", "app.log"]), expected);
         assert_eq!(
@@ -181,7 +175,10 @@ mod tests {
     fn values_and_files_may_start_with_a_dash() {
         assert_eq!(
             parse(&["-c", "-x", "--", "-l"]),
-            Ok(run(Input::File("-l".into()), None, Some("-x")))
+            Ok(run(
+                Input::File("-l".into()),
+                Filter::default().contains("-x")
+            ))
         );
     }
 
@@ -197,6 +194,7 @@ mod tests {
             (&["--nope"][..], CliError::UnknownOption("--nope".into())),
             (&["-l"], CliError::MissingValue("--min-level")),
             (&["-l", "loud"], CliError::InvalidLevel("loud".into())),
+            (&["-l", "unknown"], CliError::InvalidLevel("unknown".into())),
             (&["--help=x"], CliError::UnexpectedValue("--help")),
             (&["a", "b"], CliError::TooManyFiles),
         ] {

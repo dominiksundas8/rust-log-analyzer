@@ -1,9 +1,10 @@
 use std::fmt;
-use std::str::FromStr;
 
-/// Severity, ordered from least to most severe.
+/// Severity, ordered from least to most severe. `Unknown` sorts below every real
+/// level, so any minimum level excludes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Level {
+pub enum LogLevel {
+    Unknown,
     Trace,
     Debug,
     Info,
@@ -11,44 +12,43 @@ pub enum Level {
     Error,
 }
 
-impl Level {
-    pub const ALL: [Level; 5] = [
-        Level::Trace,
-        Level::Debug,
-        Level::Info,
-        Level::Warn,
-        Level::Error,
+impl LogLevel {
+    pub const ALL: [LogLevel; 6] = [
+        LogLevel::Unknown,
+        LogLevel::Trace,
+        LogLevel::Debug,
+        LogLevel::Info,
+        LogLevel::Warn,
+        LogLevel::Error,
     ];
 
     pub fn as_str(self) -> &'static str {
         match self {
-            Level::Trace => "TRACE",
-            Level::Debug => "DEBUG",
-            Level::Info => "INFO",
-            Level::Warn => "WARN",
-            Level::Error => "ERROR",
+            LogLevel::Unknown => "UNKNOWN",
+            LogLevel::Trace => "TRACE",
+            LogLevel::Debug => "DEBUG",
+            LogLevel::Info => "INFO",
+            LogLevel::Warn => "WARN",
+            LogLevel::Error => "ERROR",
         }
+    }
+
+    /// Looks up a real level in any letter case, with `WARNING` as an alias of
+    /// `WARN`. Returns `None` for anything else, including `UNKNOWN`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        if name.eq_ignore_ascii_case("WARNING") {
+            return Some(LogLevel::Warn);
+        }
+        LogLevel::ALL
+            .into_iter()
+            .filter(|&level| level != LogLevel::Unknown)
+            .find(|level| name.eq_ignore_ascii_case(level.as_str()))
     }
 }
 
-impl fmt::Display for Level {
+impl fmt::Display for LogLevel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.pad(self.as_str())
-    }
-}
-
-impl FromStr for Level {
-    type Err = ParseError;
-
-    /// Accepts any letter case, and `WARNING` as an alias of `WARN`.
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        if s.eq_ignore_ascii_case("WARNING") {
-            return Ok(Level::Warn);
-        }
-        Level::ALL
-            .into_iter()
-            .find(|level| s.eq_ignore_ascii_case(level.as_str()))
-            .ok_or(ParseError::UnknownLevel)
     }
 }
 
@@ -56,7 +56,6 @@ impl FromStr for Level {
 pub enum ParseError {
     MissingField,
     InvalidTimestamp,
-    UnknownLevel,
 }
 
 impl fmt::Display for ParseError {
@@ -64,7 +63,6 @@ impl fmt::Display for ParseError {
         f.write_str(match self {
             ParseError::MissingField => "missing timestamp, level or message",
             ParseError::InvalidTimestamp => "invalid ISO-8601 timestamp",
-            ParseError::UnknownLevel => "unknown level",
         })
     }
 }
@@ -75,30 +73,42 @@ impl std::error::Error for ParseError {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LogEntry<'a> {
     pub timestamp: &'a str,
-    pub level: Level,
+    pub level: LogLevel,
     pub message: &'a str,
 }
 
-impl<'a> LogEntry<'a> {
-    /// Fields may be separated by more than one whitespace character, since
-    /// many loggers pad the level column.
-    pub fn parse(line: &'a str) -> Result<Self, ParseError> {
-        let (timestamp, rest) = split_field(line)?;
-        if !is_valid_timestamp(timestamp) {
-            return Err(ParseError::InvalidTimestamp);
-        }
-        let (level, rest) = split_field(rest)?;
-        let level = level.parse()?;
-        let message = rest.trim();
-        if message.is_empty() {
-            return Err(ParseError::MissingField);
-        }
-        Ok(LogEntry {
-            timestamp,
-            level,
-            message,
-        })
+/// Parses `<timestamp> <LEVEL> <message>`. A level that is not recognized becomes
+/// `LogLevel::Unknown`, but an ordinary word in its place means the level is
+/// missing. Fields may be separated by more than one whitespace
+/// character, since many loggers pad the level column.
+pub fn parse_line(line: &str) -> Result<LogEntry<'_>, ParseError> {
+    let (timestamp, rest) = split_field(line)?;
+    if !is_valid_timestamp(timestamp) {
+        return Err(ParseError::InvalidTimestamp);
     }
+    let (level, rest) = split_field(rest)?;
+    let level = match LogLevel::from_name(level) {
+        Some(level) => level,
+        None if looks_like_level(level) => LogLevel::Unknown,
+        None => return Err(ParseError::MissingField),
+    };
+    let message = rest.trim();
+    if message.is_empty() {
+        return Err(ParseError::MissingField);
+    }
+    Ok(LogEntry {
+        timestamp,
+        level,
+        message,
+    })
+}
+
+/// Tells an unsupported level from the first word of a message: either a common
+/// level name in any case, or a word entirely in capitals.
+fn looks_like_level(word: &str) -> bool {
+    const COMMON: [&str; 3] = ["FATAL", "CRITICAL", "NOTICE"];
+    COMMON.iter().any(|name| word.eq_ignore_ascii_case(name))
+        || word.len() >= 2 && word.bytes().all(|b| b.is_ascii_uppercase())
 }
 
 fn split_field(s: &str) -> Result<(&str, &str), ParseError> {
@@ -181,16 +191,26 @@ mod tests {
 
     #[test]
     fn parses_a_line() {
-        let entry = LogEntry::parse("2026-01-02T03:04:05Z ERROR db: timed  out\r").unwrap();
+        let entry = parse_line("2026-01-02T03:04:05Z ERROR db: timed  out\r").unwrap();
         assert_eq!(entry.timestamp, "2026-01-02T03:04:05Z");
-        assert_eq!(entry.level, Level::Error);
+        assert_eq!(entry.level, LogLevel::Error);
         assert_eq!(entry.message, "db: timed  out");
     }
 
     #[test]
     fn accepts_padded_level() {
-        let entry = LogEntry::parse("2026-01-02T03:04:05Z INFO  started").unwrap();
+        let entry = parse_line("2026-01-02T03:04:05Z INFO  started").unwrap();
         assert_eq!(entry.message, "started");
+    }
+
+    #[test]
+    fn unrecognized_level_is_unknown() {
+        for level in ["FATAL", "fatal", "Critical", "AUDIT"] {
+            let line = format!("2026-01-02T03:04:05Z {level} boom");
+            let entry = parse_line(&line).unwrap();
+            assert_eq!(entry.level, LogLevel::Unknown, "{level}");
+            assert_eq!(entry.message, "boom");
+        }
     }
 
     #[test]
@@ -202,20 +222,24 @@ mod tests {
             ("2026-01-02T03:04:05Z", MissingField),
             ("2026-01-02T03:04:05Z INFO", MissingField),
             ("2026-01-02T03:04:05Z INFO  ", MissingField),
-            ("2026-01-02T03:04:05Z FATAL boom", UnknownLevel),
+            ("2026-01-02T03:04:05Z FATAL", MissingField),
+            ("2026-01-02T03:04:05Z connection lost again", MissingField),
+            ("2026-01-02T03:04:05Z Connection lost again", MissingField),
+            ("2026-01-02T03:04:05Z [main] INFO hi", MissingField),
             ("2026-01-02 03:04:05 INFO hi", InvalidTimestamp),
             ("    at com.example.Main", InvalidTimestamp),
         ] {
-            assert_eq!(LogEntry::parse(line), Err(expected), "{line:?}");
+            assert_eq!(parse_line(line), Err(expected), "{line:?}");
         }
     }
 
     #[test]
     fn levels_parse_and_order() {
-        assert_eq!("warning".parse(), Ok(Level::Warn));
-        assert_eq!("Info".parse(), Ok(Level::Info));
-        assert_eq!("".parse::<Level>(), Err(ParseError::UnknownLevel));
-        assert!(Level::ALL.is_sorted());
+        assert_eq!(LogLevel::from_name("warning"), Some(LogLevel::Warn));
+        assert_eq!(LogLevel::from_name("Info"), Some(LogLevel::Info));
+        assert_eq!(LogLevel::from_name("unknown"), None);
+        assert_eq!(LogLevel::from_name(""), None);
+        assert!(LogLevel::ALL.is_sorted());
     }
 
     #[test]

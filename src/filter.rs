@@ -1,22 +1,33 @@
-use crate::parser::{Level, LogEntry};
+use crate::parser::{LogEntry, LogLevel};
 
-/// Conditions an entry must all meet. The default filter matches everything.
+/// Conditions an entry must all meet. The default filter matches everything;
+/// conditions are added by chaining:
+///
+/// ```
+/// use rust_log_analyzer::{Filter, LogLevel};
+///
+/// let filter = Filter::default().min_level(LogLevel::Warn).contains("timeout");
+/// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filter {
-    min_level: Option<Level>,
+    min_level: Option<LogLevel>,
     /// Already lowercased, so it is not redone for every line.
     contains: Option<String>,
 }
 
 impl Filter {
-    pub fn new(min_level: Option<Level>, contains: Option<&str>) -> Self {
-        Filter {
-            min_level,
-            contains: contains.map(lowercase),
-        }
+    /// Requires this level or a more severe one, which rules out `Unknown`.
+    pub fn min_level(mut self, level: LogLevel) -> Self {
+        self.min_level = Some(level);
+        self
     }
 
-    /// The substring is looked for in the message only, ignoring case.
+    /// Requires `text` in the message, ignoring case.
+    pub fn contains(mut self, text: &str) -> Self {
+        self.contains = Some(lowercase(text));
+        self
+    }
+
     pub fn matches(&self, entry: &LogEntry<'_>) -> bool {
         self.min_level.is_none_or(|min| entry.level >= min)
             && self
@@ -36,7 +47,7 @@ fn lowercase(s: &str) -> String {
 mod tests {
     use super::*;
 
-    fn entry(level: Level, message: &str) -> LogEntry<'_> {
+    fn entry(level: LogLevel, message: &str) -> LogEntry<'_> {
         LogEntry {
             timestamp: "2026-01-01T00:00:00Z",
             level,
@@ -46,37 +57,64 @@ mod tests {
 
     #[test]
     fn default_matches_everything() {
-        assert!(Filter::default().matches(&entry(Level::Trace, "x")));
+        assert!(Filter::default().matches(&entry(LogLevel::Trace, "x")));
     }
 
     #[test]
     fn min_level_is_inclusive() {
-        let filter = Filter::new(Some(Level::Warn), None);
-        assert!(!filter.matches(&entry(Level::Info, "x")));
-        assert!(filter.matches(&entry(Level::Warn, "x")));
-        assert!(filter.matches(&entry(Level::Error, "x")));
+        let filter = Filter::default().min_level(LogLevel::Warn);
+        assert!(!filter.matches(&entry(LogLevel::Info, "x")));
+        assert!(filter.matches(&entry(LogLevel::Warn, "x")));
+        assert!(filter.matches(&entry(LogLevel::Error, "x")));
+    }
+
+    #[test]
+    fn any_min_level_excludes_unknown() {
+        let unknown = entry(LogLevel::Unknown, "x");
+        assert!(Filter::default().contains("x").matches(&unknown));
+        assert!(
+            !Filter::default()
+                .min_level(LogLevel::Trace)
+                .matches(&unknown)
+        );
     }
 
     #[test]
     fn substring_ignores_case() {
-        let filter = Filter::new(None, Some("TimeOut"));
-        assert!(filter.matches(&entry(Level::Info, "DB TIMEOUT hit")));
-        assert!(!filter.matches(&entry(Level::Info, "time out")));
-        assert!(Filter::new(None, Some("È")).matches(&entry(Level::Info, "è giù")));
-        assert!(Filter::new(None, Some("ΟΣ")).matches(&entry(Level::Info, "ΟΣΑ")));
+        let filter = Filter::default().contains("TimeOut");
+        assert!(filter.matches(&entry(LogLevel::Info, "DB TIMEOUT hit")));
+        assert!(!filter.matches(&entry(LogLevel::Info, "time out")));
+        assert!(
+            Filter::default()
+                .contains("È")
+                .matches(&entry(LogLevel::Info, "è giù"))
+        );
+        assert!(
+            Filter::default()
+                .contains("ΟΣ")
+                .matches(&entry(LogLevel::Info, "ΟΣΑ"))
+        );
     }
 
     #[test]
     fn substring_searches_message_only() {
-        assert!(!Filter::new(None, Some("info")).matches(&entry(Level::Info, "x")));
-        assert!(!Filter::new(None, Some("2026")).matches(&entry(Level::Info, "x")));
+        assert!(
+            !Filter::default()
+                .contains("info")
+                .matches(&entry(LogLevel::Info, "x"))
+        );
+        assert!(
+            !Filter::default()
+                .contains("2026")
+                .matches(&entry(LogLevel::Info, "x"))
+        );
     }
 
     #[test]
     fn conditions_are_combined_with_and() {
-        let filter = Filter::new(Some(Level::Warn), Some("db"));
-        assert!(filter.matches(&entry(Level::Error, "db down")));
-        assert!(!filter.matches(&entry(Level::Info, "db up")));
-        assert!(!filter.matches(&entry(Level::Error, "disk full")));
+        let filter = Filter::default().min_level(LogLevel::Warn).contains("db");
+        assert!(filter.matches(&entry(LogLevel::Error, "db down")));
+        assert!(!filter.matches(&entry(LogLevel::Info, "db up")));
+        assert!(!filter.matches(&entry(LogLevel::Error, "disk full")));
     }
 }

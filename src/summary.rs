@@ -2,21 +2,23 @@ use std::fmt;
 use std::io::{self, BufRead};
 
 use crate::filter::Filter;
-use crate::parser::{Level, LogEntry};
+use crate::parser::{LogLevel, parse_line};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Summary {
-    /// Every line read, including invalid and filtered-out ones.
+    /// Every line read, including blank, invalid and filtered-out ones.
     pub total: u64,
-    /// Lines that could not be parsed, whatever the filter.
+    /// Empty or whitespace-only lines, whatever the filter.
+    pub blank: u64,
+    /// Other lines that could not be parsed, whatever the filter.
     pub invalid: u64,
     /// Matching entries, indexed by `Level as usize`.
-    by_level: [u64; Level::ALL.len()],
+    by_level: [u64; LogLevel::ALL.len()],
 }
 
 impl Summary {
     /// Entries of this level that passed the filter.
-    pub fn count(&self, level: Level) -> u64 {
+    pub fn count(&self, level: LogLevel) -> u64 {
         self.by_level[level as usize]
     }
 
@@ -27,7 +29,11 @@ impl Summary {
 
     fn record(&mut self, line: &str, filter: &Filter) {
         self.total += 1;
-        match LogEntry::parse(line) {
+        if line.trim().is_empty() {
+            self.blank += 1;
+            return;
+        }
+        match parse_line(line) {
             Ok(entry) if filter.matches(&entry) => self.by_level[entry.level as usize] += 1,
             Ok(_) => {}
             Err(_) => self.invalid += 1,
@@ -38,10 +44,16 @@ impl Summary {
 impl fmt::Display for Summary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "Total lines:   {}", self.total)?;
+        writeln!(f, "Blank lines:   {}", self.blank)?;
         writeln!(f, "Invalid lines: {}", self.invalid)?;
         writeln!(f, "Matched:       {}", self.matched())?;
-        for level in Level::ALL.into_iter().rev() {
-            writeln!(f, "  {level:<5}  {}", self.count(level))?;
+        for level in LogLevel::ALL.into_iter().rev() {
+            let count = self.count(level);
+            // Always zero when a minimum level is set.
+            if level == LogLevel::Unknown && count == 0 {
+                continue;
+            }
+            writeln!(f, "  {level:<7}  {count}")?;
         }
         Ok(())
     }
@@ -67,28 +79,44 @@ mod tests {
         2026-01-01T00:00:01Z WARN db slow\n\
         \n\
         garbage\n\
+        2026-01-01T00:00:02Z FATAL db gone\n\
         2026-01-01T00:00:02Z ERROR db \xff down";
 
     #[test]
     fn counts_without_filter() {
         let summary = analyze(LOG, &Filter::default()).unwrap();
         assert_eq!(
-            (summary.total, summary.invalid, summary.matched()),
-            (5, 2, 3)
+            (
+                summary.total,
+                summary.blank,
+                summary.invalid,
+                summary.matched()
+            ),
+            (6, 1, 1, 4)
         );
-        assert_eq!(summary.count(Level::Error), 1);
-        assert_eq!(summary.count(Level::Debug), 0);
+        assert_eq!(summary.count(LogLevel::Error), 1);
+        assert_eq!(summary.count(LogLevel::Debug), 0);
+        assert_eq!(summary.count(LogLevel::Unknown), 1);
+        assert!(summary.to_string().contains("UNKNOWN"));
     }
 
     #[test]
     fn filter_leaves_total_and_invalid_alone() {
-        let filter = Filter::new(Some(Level::Error), Some("DOWN"));
+        let filter = Filter::default()
+            .min_level(LogLevel::Error)
+            .contains("DOWN");
         let summary = analyze(LOG, &filter).unwrap();
         assert_eq!(
-            (summary.total, summary.invalid, summary.matched()),
-            (5, 2, 1)
+            (
+                summary.total,
+                summary.blank,
+                summary.invalid,
+                summary.matched()
+            ),
+            (6, 1, 1, 1)
         );
-        assert_eq!(summary.count(Level::Warn), 0);
+        assert_eq!(summary.count(LogLevel::Warn), 0);
+        assert!(!summary.to_string().contains("UNKNOWN"));
     }
 
     #[test]

@@ -12,7 +12,7 @@ fn main() -> ExitCode {
     let command = match parse_args(std::env::args_os().skip(1)) {
         Ok(command) => command,
         Err(error) => {
-            eprintln!("error: {error}\nTry 'rust-log-analyzer --help'.");
+            report(&format!("{error}\nTry 'rust-log-analyzer --help'."));
             return ExitCode::from(EXIT_USAGE);
         }
     };
@@ -27,7 +27,7 @@ fn main() -> ExitCode {
                     Input::Stdin => "stdin".to_owned(),
                     Input::File(path) => path.display().to_string(),
                 };
-                eprintln!("error: cannot read {source}: {error}");
+                report(&format!("cannot read {source}: {error}"));
                 return ExitCode::from(EXIT_IO);
             }
         },
@@ -36,11 +36,16 @@ fn main() -> ExitCode {
     match io::stdout().write_all(output.as_bytes()) {
         // The reader closed the pipe early, e.g. `| head -1`.
         Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
-            eprintln!("error: cannot write output: {error}");
+            report(&format!("cannot write output: {error}"));
             ExitCode::from(EXIT_IO)
         }
         _ => ExitCode::SUCCESS,
     }
+}
+
+/// Unlike `eprintln!`, does not panic if stderr is closed.
+fn report(message: &str) {
+    let _ = writeln!(io::stderr(), "error: {message}");
 }
 
 fn run(config: &Config) -> io::Result<Summary> {
